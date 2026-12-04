@@ -1,0 +1,268 @@
+package com.samuel.despertador
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.window.OnBackInvokedDispatcher
+import kotlin.random.Random
+
+/**
+ * Pantalla que aparece cuando suena la alarma, encima de la pantalla bloqueada.
+ * Para apagarla hay que resolver operaciones (si el reto está activo).
+ */
+class AlarmActivity : Activity() {
+
+    companion object {
+        const val PROBLEMS_TO_SOLVE = 2
+        const val EMERGENCY_HOLD_MS = 5_000L
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var answer = 0
+    private var solved = 0
+    private var snoozeMinutes = 5
+
+    private lateinit var clock: TextView
+    private lateinit var stageText: TextView
+    private lateinit var problem: TextView
+    private lateinit var input: EditText
+    private lateinit var feedback: TextView
+    private lateinit var snoozeBtn: Button
+    private lateinit var emergencyBtn: Button
+
+    private val refresh = object : Runnable {
+        override fun run() {
+            val state = Store.ringing(this@AlarmActivity)
+            if (state == null || state.snoozedUntil > 0) {
+                finish()      // la alarma ya se apagó, se pospuso o se silenció sola
+                return
+            }
+            clock.text = Fmt.time(this@AlarmActivity, System.currentTimeMillis())
+            stageText.text = "Etapa ${state.stage} de 3" + when (state.stage) {
+                1 -> " · subirá de volumen en unos minutos"
+                2 -> " · luego sonará más fuerte y vibrará"
+                else -> " · volumen máximo"
+            }
+            val left = Session.MAX_SNOOZE - state.snoozeCount
+            snoozeBtn.visibility = if (left > 0) View.VISIBLE else View.GONE
+            snoozeBtn.text = "Posponer $snoozeMinutes min (te quedan $left)"
+            handler.postDelayed(this, 1_000L)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 33) {
+            // El botón "atrás" no apaga la alarma.
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { }
+        }
+        buildUi()
+    }
+
+    private fun buildUi() {
+        val state = Store.ringing(this)
+        val alarm = state?.let { Store.get(this, it.alarmId) }
+        val withChallenge = alarm?.challenge ?: true
+        snoozeMinutes = if (alarm?.isTest == true) 1 else 5
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Colors.BG)
+            isFillViewport = true
+            addView(col)
+            padForSystemBars(dp(24))
+        }
+
+        clock = label("", 64f, Colors.TEXT, true).apply { gravity = Gravity.CENTER }
+        val name = label(alarm?.label?.takeIf { it.isNotBlank() } ?: "¡Hora de levantarse!", 22f, Colors.TEXT, true)
+            .apply { gravity = Gravity.CENTER }
+        stageText = label("", 15f, Colors.ACCENT).apply { gravity = Gravity.CENTER }
+        col.addView(clock, lp(top = dp(24)))
+        col.addView(name, lp(top = dp(4)))
+        col.addView(stageText, lp(top = dp(8)))
+
+        val box = card()
+        col.addView(box, lp(top = dp(28)))
+
+        if (withChallenge) {
+            box.addView(label("Para apagarla, resuelve $PROBLEMS_TO_SOLVE operaciones", 15f, Colors.MUTED).apply {
+                gravity = Gravity.CENTER
+            })
+            problem = label("", 40f, Colors.TEXT, true).apply { gravity = Gravity.CENTER }
+            box.addView(problem, lp(top = dp(12)))
+            input = EditText(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+                setTextColor(Colors.TEXT)
+                setHintTextColor(Colors.MUTED)
+                hint = "Respuesta"
+                gravity = Gravity.CENTER
+                imeOptions = EditorInfo.IME_ACTION_DONE
+                setOnEditorActionListener { _, _, _ -> checkAnswer(); true }
+            }
+            box.addView(input, lp(top = dp(8)))
+            feedback = label("", 15f, Colors.MUTED).apply { gravity = Gravity.CENTER }
+            box.addView(feedback, lp(top = dp(6)))
+            box.addView(pill("Comprobar") { checkAnswer() }, lp(top = dp(12)))
+            newProblem()
+            input.requestFocus()
+        } else {
+            box.addView(pill("APAGAR ALARMA") { dismissAlarm() }.apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                minHeight = dp(72)
+            })
+        }
+
+        snoozeBtn = pill("Posponer 5 min", filled = false) { snooze() }
+        col.addView(snoozeBtn, lp(top = dp(20)))
+
+        emergencyBtn = pill("Apagado de emergencia: mantén presionado 5 s", filled = false, color = Colors.MUTED) { }
+        emergencyBtn.setOnTouchListener(EmergencyHold())
+        col.addView(emergencyBtn, lp(top = dp(12)))
+
+        setContentView(scroll)
+    }
+
+    private fun newProblem() {
+        if (Random.nextBoolean()) {
+            val a = Random.nextInt(12, 60)
+            val b = Random.nextInt(12, 60)
+            answer = a + b
+            problem.text = "$a + $b"
+        } else {
+            val a = Random.nextInt(3, 10)
+            val b = Random.nextInt(3, 10)
+            val c = Random.nextInt(2, 20)
+            answer = a * b + c
+            problem.text = "$a × $b + $c"
+        }
+        input.setText("")
+    }
+
+    private fun checkAnswer() {
+        val value = input.text.toString().trim().toIntOrNull()
+        if (value == answer) {
+            solved++
+            if (solved >= PROBLEMS_TO_SOLVE) {
+                dismissAlarm()
+                return
+            }
+            feedback.setTextColor(Colors.OK)
+            feedback.text = "¡Bien! Te falta ${PROBLEMS_TO_SOLVE - solved}."
+        } else {
+            feedback.setTextColor(Colors.DANGER)
+            feedback.text = "No es correcto. Intenta con esta otra."
+        }
+        newProblem()
+    }
+
+    private fun dismissAlarm() {
+        AlarmService.send(this, AlarmService.ACTION_DISMISS)
+        finish()
+    }
+
+    private fun snooze() {
+        if (!Session.canSnooze(this)) return
+        AlarmService.send(this, AlarmService.ACTION_SNOOZE)
+        finish()
+    }
+
+    /** Para una urgencia: mantener presionado 5 segundos y confirmar. */
+    private inner class EmergencyHold : View.OnTouchListener {
+        private var downAt = 0L
+        private val counter = object : Runnable {
+            override fun run() {
+                val held = SystemClock.elapsedRealtime() - downAt
+                if (held >= EMERGENCY_HOLD_MS) {
+                    reset()
+                    confirmEmergency()
+                } else {
+                    val left = ((EMERGENCY_HOLD_MS - held) / 1000L) + 1
+                    emergencyBtn.text = "Sigue presionando… $left"
+                    handler.postDelayed(this, 100L)
+                }
+            }
+        }
+
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downAt = SystemClock.elapsedRealtime()
+                    handler.post(counter)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> reset()
+            }
+            return true
+        }
+
+        private fun reset() {
+            handler.removeCallbacks(counter)
+            emergencyBtn.text = "Apagado de emergencia: mantén presionado 5 s"
+        }
+    }
+
+    private fun confirmEmergency() {
+        AlertDialog.Builder(this)
+            .setTitle("¿Apagar sin resolver el reto?")
+            .setMessage("Úsalo solo si de verdad lo necesitas.")
+            .setPositiveButton("Sí, apagar") { _, _ -> dismissAlarm() }
+            .setNegativeButton("No", null)
+            .show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        handler.removeCallbacks(refresh)
+        handler.post(refresh)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(refresh)
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    // Los botones de volumen no bajan ni apagan la alarma mientras esta pantalla está abierta.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE -> true
+        else -> super.onKeyDown(keyCode, event)
+    }
+
+    @Deprecated("Se mantiene para Android 12 o menos")
+    override fun onBackPressed() {
+        // No hace nada: el botón "atrás" no apaga la alarma.
+    }
+}

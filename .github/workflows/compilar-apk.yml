@@ -1,0 +1,42 @@
+# Compila la app en los servidores de GitHub (gratis) y deja el APK listo para descargar
+# en la sección "Releases" del repositorio. No necesitas computador.
+name: Compilar APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Compilar la app
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: despertador-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publicar el APK para descargarlo desde el celular
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="version-${{ github.run_number }}"
+          cp app/build/outputs/apk/debug/app-debug.apk Despertador.apk
+          gh release create "$TAG" Despertador.apk \
+            --title "Despertador $TAG" \
+            --notes "APK de prueba compilado automáticamente. Descarga Despertador.apk e instálalo."

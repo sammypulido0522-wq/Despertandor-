@@ -1,0 +1,4 @@
+<resources>
+    <!-- Cambia aquí el nombre que aparece debajo del ícono -->
+    <string name="app_name">Despertador</string>
+</resources>
