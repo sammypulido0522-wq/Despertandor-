@@ -24,7 +24,21 @@ jobs:
       - name: Compilar la app
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon 2>&1 | tee build.log
+
+      # Si falla, guarda el error en la rama "registro-errores" para poder revisarlo.
+      - name: Guardar el error para revisarlo
+        if: failure()
+        run: |
+          { echo "=== Errores ==="; grep -nE "^e: |error:|What went wrong|Execution failed|Exception" -A4 build.log | head -300; echo; echo "=== Final del registro ==="; tail -120 build.log; } > errores.txt || true
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git checkout --orphan registro-errores
+          git rm -rf --cached . > /dev/null
+          git add -f errores.txt
+          git commit -m "Registro de errores del build ${{ github.run_number }}"
+          git push -f origin registro-errores
 
       - uses: actions/upload-artifact@v4
         with:
