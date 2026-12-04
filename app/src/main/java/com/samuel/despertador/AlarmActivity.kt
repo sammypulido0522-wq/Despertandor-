@@ -2,6 +2,7 @@ package com.samuel.despertador
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -30,7 +31,6 @@ import kotlin.random.Random
 class AlarmActivity : Activity() {
 
     companion object {
-        const val PROBLEMS_TO_SOLVE = 2
         const val EMERGENCY_HOLD_MS = 5_000L
     }
 
@@ -38,6 +38,8 @@ class AlarmActivity : Activity() {
     private var answer = 0
     private var solved = 0
     private var snoozeMinutes = 5
+    private var difficulty = 1
+    private var toSolve = 2
 
     private lateinit var clock: TextView
     private lateinit var stageText: TextView
@@ -88,7 +90,9 @@ class AlarmActivity : Activity() {
     private fun buildUi() {
         val state = Store.ringing(this)
         val alarm = state?.let { Store.get(this, it.alarmId) }
-        val withChallenge = alarm?.challenge ?: true
+        difficulty = alarm?.difficulty ?: 1
+        toSolve = (alarm?.problems ?: 2).coerceIn(1, 3)
+        val withChallenge = difficulty > 0
         snoozeMinutes = if (alarm?.isTest == true) 1 else 5
 
         val col = LinearLayout(this).apply {
@@ -96,16 +100,18 @@ class AlarmActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(Colors.BG)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Colors.ACCENT, Colors.ACCENT2)
+            )
             isFillViewport = true
             addView(col)
             padForSystemBars(dp(24))
         }
 
-        clock = label("", 64f, Colors.TEXT, true).apply { gravity = Gravity.CENTER }
-        val name = label(alarm?.label?.takeIf { it.isNotBlank() } ?: "¡Hora de levantarse!", 22f, Colors.TEXT, true)
+        clock = label("", 60f, Colors.WHITE, true).apply { gravity = Gravity.CENTER }
+        val name = label(alarm?.label?.takeIf { it.isNotBlank() } ?: "¡Hora de levantarse!", 24f, Colors.WHITE, true)
             .apply { gravity = Gravity.CENTER }
-        stageText = label("", 15f, Colors.ACCENT).apply { gravity = Gravity.CENTER }
+        stageText = label("", 15f, Colors.WHITE).apply { gravity = Gravity.CENTER }
         col.addView(clock, lp(top = dp(24)))
         col.addView(name, lp(top = dp(4)))
         col.addView(stageText, lp(top = dp(8)))
@@ -114,7 +120,7 @@ class AlarmActivity : Activity() {
         col.addView(box, lp(top = dp(28)))
 
         if (withChallenge) {
-            box.addView(label("Para apagarla, resuelve $PROBLEMS_TO_SOLVE operaciones", 15f, Colors.MUTED).apply {
+            box.addView(label(if (toSolve == 1) "Para apagarla, resuelve esta operación" else "Para apagarla, resuelve $toSolve operaciones", 15f, Colors.MUTED).apply {
                 gravity = Gravity.CENTER
             })
             problem = label("", 40f, Colors.TEXT, true).apply { gravity = Gravity.CENTER }
@@ -142,10 +148,10 @@ class AlarmActivity : Activity() {
             })
         }
 
-        snoozeBtn = pill("Posponer 5 min", filled = false) { snooze() }
+        snoozeBtn = pill("Posponer 5 min", filled = false, color = Colors.WHITE) { snooze() }
         col.addView(snoozeBtn, lp(top = dp(20)))
 
-        emergencyBtn = pill("Apagado de emergencia: mantén presionado 5 s", filled = false, color = Colors.MUTED) { }
+        emergencyBtn = pill("Apagado de emergencia: mantén presionado 5 s", filled = false, color = Colors.WHITE) { }
         emergencyBtn.setOnTouchListener(EmergencyHold())
         col.addView(emergencyBtn, lp(top = dp(12)))
 
@@ -153,17 +159,33 @@ class AlarmActivity : Activity() {
     }
 
     private fun newProblem() {
-        if (Random.nextBoolean()) {
-            val a = Random.nextInt(12, 60)
-            val b = Random.nextInt(12, 60)
-            answer = a + b
-            problem.text = "$a + $b"
-        } else {
-            val a = Random.nextInt(3, 10)
-            val b = Random.nextInt(3, 10)
-            val c = Random.nextInt(2, 20)
-            answer = a * b + c
-            problem.text = "$a × $b + $c"
+        when (difficulty) {
+            1 -> {   // Fácil: sumas de números del 1 al 9
+                val a = Random.nextInt(1, 10)
+                val b = Random.nextInt(1, 10)
+                answer = a + b
+                problem.text = "$a + $b"
+            }
+            2 -> {   // Media: un número de dos cifras más uno de una cifra
+                val a = Random.nextInt(10, 50)
+                val b = Random.nextInt(2, 10)
+                answer = a + b
+                problem.text = "$a + $b"
+            }
+            else -> {   // Difícil: sumas grandes o con multiplicación
+                if (Random.nextBoolean()) {
+                    val a = Random.nextInt(12, 60)
+                    val b = Random.nextInt(12, 60)
+                    answer = a + b
+                    problem.text = "$a + $b"
+                } else {
+                    val a = Random.nextInt(3, 10)
+                    val b = Random.nextInt(3, 10)
+                    val c = Random.nextInt(2, 20)
+                    answer = a * b + c
+                    problem.text = "$a × $b + $c"
+                }
+            }
         }
         input.setText("")
     }
@@ -172,12 +194,12 @@ class AlarmActivity : Activity() {
         val value = input.text.toString().trim().toIntOrNull()
         if (value == answer) {
             solved++
-            if (solved >= PROBLEMS_TO_SOLVE) {
+            if (solved >= toSolve) {
                 dismissAlarm()
                 return
             }
             feedback.setTextColor(Colors.OK)
-            feedback.text = "¡Bien! Te falta ${PROBLEMS_TO_SOLVE - solved}."
+            feedback.text = "¡Bien! Te falta ${toSolve - solved}."
         } else {
             feedback.setTextColor(Colors.DANGER)
             feedback.text = "No es correcto. Intenta con esta otra."

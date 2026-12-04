@@ -2,7 +2,6 @@ package com.samuel.despertador
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.text.format.DateFormat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -20,7 +19,8 @@ data class Alarm(
     val days: Set<Int> = emptySet(),
     val enabled: Boolean = true,
     val label: String = "",
-    val challenge: Boolean = true,
+    val difficulty: Int = 1,     // 0 = sin reto, 1 = fácil, 2 = media, 3 = difícil
+    val problems: Int = 2,       // cuántas operaciones hay que resolver
     val stepMinutes: Int = 10,   // minutos entre la etapa 1, la 2 y la 3
     val capMinutes: Int = 15,    // cuánto suena la etapa 3 antes de silenciarse sola
     val oneShotAt: Long = 0L,    // hora exacta (solo para la alarma de prueba)
@@ -33,7 +33,8 @@ data class Alarm(
         put("days", JSONArray(days.sorted()))
         put("enabled", enabled)
         put("label", label)
-        put("challenge", challenge)
+        put("difficulty", difficulty)
+        put("problems", problems)
         put("stepMinutes", stepMinutes)
         put("capMinutes", capMinutes)
         put("oneShotAt", oneShotAt)
@@ -52,7 +53,9 @@ data class Alarm(
                 days = d,
                 enabled = o.optBoolean("enabled", true),
                 label = o.optString("label", ""),
-                challenge = o.optBoolean("challenge", true),
+                difficulty = if (o.has("difficulty")) o.optInt("difficulty", 1)
+                else if (o.optBoolean("challenge", true)) 3 else 0,
+                problems = o.optInt("problems", 2).coerceIn(1, 3),
                 stepMinutes = o.optInt("stepMinutes", 10),
                 capMinutes = o.optInt("capMinutes", 15),
                 oneShotAt = o.optLong("oneShotAt", 0L),
@@ -165,11 +168,24 @@ object Fmt {
     private val DAYS_SHORT = arrayOf("L", "M", "X", "J", "V", "S", "D")
     private val DAYS_NAME = arrayOf("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
+    /** Siempre en formato de 12 horas con a. m. y p. m. */
     fun hm(ctx: Context, hour: Int, minute: Int): String {
-        if (DateFormat.is24HourFormat(ctx)) return String.format("%02d:%02d", hour, minute)
+        val (t, ampm) = parts(hour, minute)
+        return "$t $ampm"
+    }
+
+    /** "6:30" y "a. m." por separado, para mostrar la hora grande y el a. m./p. m. pequeño. */
+    fun parts(hour: Int, minute: Int): Pair<String, String> {
         val h12 = if (hour % 12 == 0) 12 else hour % 12
         val ampm = if (hour < 12) "a. m." else "p. m."
-        return String.format("%d:%02d %s", h12, minute, ampm)
+        return Pair(String.format("%d:%02d", h12, minute), ampm)
+    }
+
+    fun difficultyName(d: Int): String = when (d) {
+        0 -> "Sin reto"
+        1 -> "Reto fácil"
+        2 -> "Reto medio"
+        else -> "Reto difícil"
     }
 
     fun time(ctx: Context, millis: Long): String {

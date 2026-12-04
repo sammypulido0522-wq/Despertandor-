@@ -14,19 +14,20 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
-import android.text.format.DateFormat
 import android.view.Gravity
-import android.widget.CheckBox
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
-import android.widget.Switch
+import android.widget.TextView
 import android.widget.Toast
 import android.widget.ToggleButton
 import java.time.Instant
 import java.time.ZoneId
 
-/** Pantalla principal: revisión de permisos, lista de alarmas, crear, editar y probar. */
+/** Pantalla principal: próxima alarma, lista de alarmas, configuración y prueba. */
 class MainActivity : Activity() {
 
     private class Check(
@@ -39,9 +40,10 @@ class MainActivity : Activity() {
         val fix: () -> Unit
     )
 
-    private lateinit var checksBox: LinearLayout
+    private lateinit var nextTime: TextView
+    private lateinit var nextWhen: TextView
     private lateinit var listBox: LinearLayout
-    private lateinit var nextText: android.widget.TextView
+    private lateinit var checksBox: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,14 +78,23 @@ class MainActivity : Activity() {
             padForSystemBars(dp(16))
         }
 
-        col.addView(label("⏰ Despertador", 28f, Colors.TEXT, true), lp(top = dp(8)))
-        col.addView(label("Para los que tienen el sueño pesado: suena, a los 10 min suena más duro y a los 20 min al máximo con vibración.", 14f, Colors.MUTED), lp(top = dp(4)))
-        nextText = label("", 16f, Colors.ACCENT, true)
-        col.addView(nextText, lp(top = dp(12)))
+        // Encabezado de colores con la próxima alarma
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = gradient()
+            elevation = dp(4).toFloat()
+            setPadding(dp(20), dp(20), dp(20), dp(22))
+        }
+        header.addView(label("⏰ Despertador", 26f, Colors.WHITE, true))
+        header.addView(label("Para los de sueño pesado", 14f, Colors.WHITE), lp(top = dp(2)))
+        header.addView(label("PRÓXIMA ALARMA", 12f, Colors.WHITE, true), lp(top = dp(18)))
+        nextTime = label("", 40f, Colors.WHITE, true)
+        header.addView(nextTime)
+        nextWhen = label("", 15f, Colors.WHITE)
+        header.addView(nextWhen)
+        col.addView(header, lp(top = dp(4)))
 
-        checksBox = card()
-        col.addView(checksBox, lp(top = dp(16)))
-
+        // Botones principales
         val buttons = row()
         buttons.addView(pill("+ Nueva alarma") { showEditor(null) }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         buttons.addView(
@@ -92,40 +103,77 @@ class MainActivity : Activity() {
         )
         col.addView(buttons, lp(top = dp(16)))
 
+        // Mis alarmas
+        col.addView(section("Mis alarmas"), lp(top = dp(24)))
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(listBox, lp(top = dp(4)))
+        col.addView(listBox)
 
+        // Configuración
+        col.addView(section("Configuración"), lp(top = dp(24)))
+        checksBox = card()
+        col.addView(checksBox, lp(top = dp(10)))
+
+        // Cómo funciona (se abre y se cierra)
         val how = card()
-        how.addView(label("Cómo funciona", 16f, Colors.TEXT, true))
-        how.addView(
-            label(
-                "• Etapa 1: tono suave que sube poco a poco.\n" +
-                    "• Etapa 2 (a los 10 min): más fuerte.\n" +
-                    "• Etapa 3 (a los 20 min): volumen máximo y vibración.\n" +
-                    "• Si nadie la apaga, se silencia sola 15 min después y te avisa.\n" +
-                    "• Puedes posponer 2 veces; al volver sigue en la misma etapa, no empieza de cero.\n" +
-                    "• Al terminar, el volumen de alarma vuelve a como lo tenías.",
-                14f, Colors.MUTED
-            ),
-            lp(top = dp(6))
+        val howTitle = label("Cómo funciona  ▾", 16f, Colors.TEXT, true)
+        val howBody = label(
+            "• Etapa 1: tono suave que sube poco a poco.\n" +
+                "• Etapa 2 (a los 10 min): más fuerte.\n" +
+                "• Etapa 3 (a los 20 min): volumen máximo y vibración.\n" +
+                "• Si nadie la apaga, se silencia sola 15 min después y te avisa.\n" +
+                "• Puedes posponer 2 veces; al volver sigue en la misma etapa.\n" +
+                "• Al terminar, el volumen de alarma vuelve a como lo tenías.",
+            14f, Colors.MUTED
+        ).apply { visibility = View.GONE }
+        how.addView(howTitle)
+        how.addView(howBody, lp(top = dp(8)))
+        how.setOnClickListener {
+            val open = howBody.visibility != View.VISIBLE
+            howBody.visibility = if (open) View.VISIBLE else View.GONE
+            howTitle.text = if (open) "Cómo funciona  ▴" else "Cómo funciona  ▾"
+        }
+        col.addView(how, lp(top = dp(16)))
+
+        col.addView(
+            label("Esta app ayuda a despertar, pero no reemplaza a un médico si tienes un problema de sueño.", 12f, Colors.MUTED)
+                .apply { gravity = Gravity.CENTER },
+            lp(top = dp(16))
         )
-        col.addView(how, lp(top = dp(20)))
-        col.addView(label("Esta app ayuda a despertar, pero no reemplaza a un médico si tienes un problema de sueño.", 12f, Colors.MUTED), lp(top = dp(12)))
 
         setContentView(scroll)
     }
 
     private fun refresh() {
-        // Revisión de permisos
+        val alarms = Store.alarms(this)
+
+        // Próxima alarma
+        val next = alarms.filter { it.enabled }.mapNotNull { Scheduler.nextTrigger(it) }.minOrNull()
+        if (next == null) {
+            nextTime.text = "Sin alarmas"
+            nextWhen.text = "Toca «+ Nueva alarma» para crear una"
+        } else {
+            nextTime.text = Fmt.time(this, next)
+            nextWhen.text = Fmt.dayAndTime(this, next).substringBefore(" ") + " · " + Fmt.inHowLong(next)
+        }
+
+        // Lista de alarmas
+        listBox.removeAllViews()
+        if (alarms.isEmpty()) {
+            val empty = card()
+            empty.addView(label("Todavía no tienes alarmas.", 15f, Colors.MUTED).apply { gravity = Gravity.CENTER })
+            listBox.addView(empty, lp(top = dp(10)))
+        }
+        for (a in alarms) listBox.addView(alarmRow(a), lp(top = dp(10)))
+
+        // Configuración
         checksBox.removeAllViews()
         val checks = checks()
         val pending = checks.count { !it.ok }
-        checksBox.addView(
-            label(
-                if (pending == 0) "✅ Todo listo para que suene siempre" else "⚠️ Falta configurar $pending cosa(s)",
-                16f, if (pending == 0) Colors.OK else Colors.WARN, true
-            )
-        )
+        if (pending == 0) {
+            checksBox.addView(label("✅ Todo listo para que suene siempre", 16f, Colors.OK, true))
+            return
+        }
+        checksBox.addView(label("⚠️ Falta configurar $pending cosa(s)", 16f, Colors.WARN, true))
         for (c in checks) {
             val r = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             r.addView(label((if (c.ok) "✅ " else "⚠️ ") + c.title, 15f, Colors.TEXT, true))
@@ -142,49 +190,59 @@ class MainActivity : Activity() {
                 }
                 r.addView(actions, lp(top = dp(6)))
             }
-            checksBox.addView(r, lp(top = dp(10)))
+            checksBox.addView(r, lp(top = dp(12)))
         }
-
-        // Lista de alarmas
-        listBox.removeAllViews()
-        val alarms = Store.alarms(this)
-        if (alarms.isEmpty()) {
-            listBox.addView(label("Todavía no tienes alarmas. Toca «+ Nueva alarma».", 15f, Colors.MUTED).apply { gravity = Gravity.CENTER }, lp(top = dp(24)))
-        }
-        for (a in alarms) listBox.addView(alarmRow(a), lp(top = dp(12)))
-
-        // Próxima alarma
-        val next = alarms.filter { it.enabled }.mapNotNull { Scheduler.nextTrigger(it) }.minOrNull()
-        nextText.text = if (next == null) "No hay alarmas activas" else
-            "Próxima: ${Fmt.dayAndTime(this, next)} (${Fmt.inHowLong(next)})"
     }
 
     private fun alarmRow(a: Alarm): LinearLayout {
         val c = card()
+        val on = a.enabled
+        val (time, ampm) = Fmt.parts(a.hour, a.minute)
+
+        // Hora grande + a. m./p. m. + interruptor
         val top = row()
-        top.addView(
-            label(Fmt.hm(this, a.hour, a.minute), 34f, if (a.enabled) Colors.TEXT else Colors.MUTED, true),
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val timeBox = row()
+        timeBox.addView(label(time, 38f, if (on) Colors.TEXT else Colors.MUTED, true))
+        timeBox.addView(
+            label(ampm, 16f, if (on) Colors.ACCENT else Colors.MUTED, true),
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(6) }
         )
-        val sw = Switch(this).apply {
-            isChecked = a.enabled
-            setOnCheckedChangeListener { _, on -> toggle(a, on) }
+        top.addView(timeBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val sw = colorSwitch().apply {
+            isChecked = on
+            setOnCheckedChangeListener { _, checked -> toggle(a, checked) }
         }
         top.addView(sw)
         c.addView(top)
 
-        val info = buildString {
-            append(if (a.isTest) "Prueba · etapas cada 1 min" else Fmt.days(a.days))
-            if (a.label.isNotBlank() && !a.isTest) append(" · ${a.label}")
-            append(if (a.challenge) " · con reto" else " · sin reto")
+        // Días de la semana
+        if (a.days.isEmpty() || a.isTest) {
+            c.addView(label(if (a.isTest) "Prueba · etapas cada 1 min" else "Una sola vez", 14f, Colors.MUTED), lp(top = dp(4)))
+        } else {
+            val days = row()
+            for (d in 1..7) {
+                days.addView(
+                    dayChip(Fmt.shortDay(d - 1), d in a.days),
+                    LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(6) }
+                )
+            }
+            c.addView(days, lp(top = dp(6)))
         }
-        c.addView(label(info, 14f, Colors.MUTED))
-        if (a.enabled) {
+
+        // Nombre y reto
+        val info = buildString {
+            if (a.label.isNotBlank() && !a.isTest) append("${a.label} · ")
+            append(Fmt.difficultyName(a.difficulty))
+            if (a.difficulty > 0) append(" · ${a.problems} operación" + if (a.problems > 1) "es" else "")
+        }
+        c.addView(label(info, 14f, Colors.MUTED), lp(top = dp(8)))
+        if (on) {
             Scheduler.nextTrigger(a)?.let {
-                c.addView(label("Suena ${Fmt.dayAndTime(this, it)} (${Fmt.inHowLong(it)})", 14f, Colors.ACCENT), lp(top = dp(4)))
+                c.addView(label("Suena ${Fmt.dayAndTime(this, it)} (${Fmt.inHowLong(it)})", 14f, Colors.ACCENT, true), lp(top = dp(4)))
             }
         }
 
+        // Editar y borrar
         val actions = row()
         if (!a.isTest) actions.addView(pill("Editar", filled = false) { showEditor(a) })
         actions.addView(
@@ -193,7 +251,7 @@ class MainActivity : Activity() {
                 leftMargin = if (a.isTest) 0 else dp(8)
             }
         )
-        c.addView(actions, lp(top = dp(10)))
+        c.addView(actions, lp(top = dp(12)))
         return c
     }
 
@@ -283,10 +341,11 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Apps que nunca se suspenden")
             .setMessage(
-                "1. En la pantalla que se abre, toca «+» o «Agregar».\n" +
+                "1. En la pantalla que se abre, toca «+» o «Añadir».\n" +
                     "2. Busca «${getString(R.string.app_name)}» y márcala.\n" +
                     "3. Vuelve aquí y toca «Ya lo hice».\n\n" +
-                    "Si no se abre esa pantalla, ve a Ajustes > Batería > Límites de uso en segundo plano > Apps que nunca se suspenden."
+                    "Si no aparece en la lista, entra a Ajustes > Aplicaciones > ${getString(R.string.app_name)} > Batería " +
+                    "y elige «Sin restricciones»; con eso también queda protegida."
             )
             .setPositiveButton("Abrir") { _, _ ->
                 val samsung = Intent("com.samsung.android.sm.ACTION_OPEN_CHECKABLE_LISTACTIVITY")
@@ -324,14 +383,16 @@ class MainActivity : Activity() {
     private fun showEditor(existing: Alarm?) {
         val h0 = existing?.hour ?: 6
         val m0 = existing?.minute ?: 0
-        TimePickerDialog(this, { _, h, m -> showDetails(existing, h, m) }, h0, m0, DateFormat.is24HourFormat(this)).show()
+        // false = reloj de 12 horas con a. m. y p. m.
+        TimePickerDialog(this, { _, h, m -> showDetails(existing, h, m) }, h0, m0, false).show()
     }
 
     private fun showDetails(existing: Alarm?, h: Int, m: Int) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
+            setPadding(dp(22), dp(8), dp(22), 0)
         }
+
         val name = EditText(this).apply {
             hint = "Nombre (opcional), ej.: Universidad"
             setText(existing?.label ?: "")
@@ -341,7 +402,9 @@ class MainActivity : Activity() {
         }
         box.addView(name)
 
-        box.addView(label("Repetir (si no marcas ningún día, suena una sola vez)", 14f, Colors.MUTED), lp(top = dp(12)))
+        // Días
+        box.addView(label("Repetir", 15f, Colors.TEXT, true), lp(top = dp(14)))
+        box.addView(label("Si no marcas ningún día, suena una sola vez.", 13f, Colors.MUTED))
         val dayRow = row()
         val toggles = (1..7).map { d ->
             ToggleButton(this).apply {
@@ -356,31 +419,70 @@ class MainActivity : Activity() {
         }
         toggles.forEach { dayRow.addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)) }
         box.addView(dayRow, lp(top = dp(4)))
-
         val quick = row()
         quick.addView(pill("Lunes a viernes", filled = false) { toggles.forEachIndexed { i, t -> t.isChecked = i < 5 } })
         quick.addView(
-            pill("Todos los días", filled = false) { toggles.forEach { it.isChecked = true } },
+            pill("Todos", filled = false) { toggles.forEach { it.isChecked = true } },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) }
         )
         box.addView(quick, lp(top = dp(8)))
 
-        val challenge = CheckBox(this).apply {
-            text = "Reto de matemáticas para apagarla (recomendado)"
-            isChecked = existing?.challenge ?: true
-            setTextColor(Colors.TEXT)
+        // Reto para apagarla
+        box.addView(label("Para apagarla", 15f, Colors.TEXT, true), lp(top = dp(16)))
+        val levels = listOf(
+            "Sin reto: solo un botón",
+            "Fácil: sumas pequeñas (4 + 7)",
+            "Media: sumas más grandes (23 + 8)",
+            "Difícil: con multiplicación (7 × 8 + 5)"
+        )
+        val levelGroup = RadioGroup(this)
+        val levelButtons = levels.mapIndexed { i, text ->
+            RadioButton(this).apply {
+                id = View.generateViewId()
+                this.text = text
+                setTextColor(Colors.TEXT)
+                isChecked = i == (existing?.difficulty ?: 1)
+            }
         }
-        box.addView(challenge, lp(top = dp(12)))
+        levelButtons.forEach { levelGroup.addView(it) }
+        box.addView(levelGroup)
+
+        val countTitle = label("¿Cuántas operaciones?", 15f, Colors.TEXT, true)
+        box.addView(countTitle, lp(top = dp(12)))
+        val countGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val countButtons = (1..3).map { n ->
+            RadioButton(this).apply {
+                id = View.generateViewId()
+                text = "$n"
+                setTextColor(Colors.TEXT)
+                isChecked = n == (existing?.problems ?: 2)
+            }
+        }
+        countButtons.forEach {
+            countGroup.addView(it, RadioGroup.LayoutParams(0, RadioGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        box.addView(countGroup)
+
+        fun updateCountVisibility() {
+            val noChallenge = levelButtons[0].isChecked
+            countTitle.visibility = if (noChallenge) View.GONE else View.VISIBLE
+            countGroup.visibility = if (noChallenge) View.GONE else View.VISIBLE
+        }
+        levelGroup.setOnCheckedChangeListener { _, _ -> updateCountVisibility() }
+        updateCountVisibility()
 
         AlertDialog.Builder(this)
             .setTitle("Alarma de las ${Fmt.hm(this, h, m)}")
             .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Guardar") { _, _ ->
                 val days = toggles.mapIndexedNotNull { i, t -> if (t.isChecked) i + 1 else null }.toSet()
+                val difficulty = levelButtons.indexOfFirst { it.isChecked }.coerceAtLeast(0)
+                val problems = (countButtons.indexOfFirst { it.isChecked } + 1).coerceIn(1, 3)
                 val base = existing ?: Alarm(id = Store.nextId(this), hour = h, minute = m)
                 val a = base.copy(
                     hour = h, minute = m, days = days, label = name.text.toString().trim(),
-                    challenge = challenge.isChecked, enabled = true, oneShotAt = 0L, isTest = false
+                    difficulty = difficulty, problems = problems,
+                    enabled = true, oneShotAt = 0L, isTest = false
                 )
                 Store.upsert(this, a)
                 val t = Scheduler.scheduleAlarm(this, a)
@@ -402,7 +504,7 @@ class MainActivity : Activity() {
         val z = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
         val a = Alarm(
             id = Store.nextId(this), hour = z.hour, minute = z.minute, label = "Prueba",
-            challenge = true, stepMinutes = 1, capMinutes = 2, oneShotAt = at, isTest = true
+            difficulty = 1, problems = 2, stepMinutes = 1, capMinutes = 2, oneShotAt = at, isTest = true
         )
         Store.upsert(this, a)
         Scheduler.scheduleAlarm(this, a)
@@ -414,7 +516,7 @@ class MainActivity : Activity() {
                     "• Minuto 1: etapa 1 (suave)\n" +
                     "• Minuto 2: etapa 2 (más fuerte)\n" +
                     "• Minuto 3: etapa 3 (máximo y vibración)\n\n" +
-                    "Para apagarla resuelve las 2 operaciones. Si no la apagas, se silencia sola a los 5 minutos."
+                    "Para apagarla resuelve 2 sumas fáciles. Si no la apagas, se silencia sola a los 5 minutos."
             )
             .setPositiveButton("Entendido", null)
             .show()

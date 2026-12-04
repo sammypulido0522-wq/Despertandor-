@@ -11,13 +11,29 @@ android {
         applicationId = "com.samuel.despertador"
         minSdk = 26          // Android 8.0 o más nuevo
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
+    }
+
+    // Llave de firma fija: así cada versión nueva se instala encima de la anterior sin desinstalar.
+    // Es una llave de prueba (está en el proyecto). Antes de compartir la app con mucha gente,
+    // conviene cambiarla por una privada guardada en los "Secrets" de GitHub.
+    signingConfigs {
+        create("compartida") {
+            storeFile = file("despertador.keystore")
+            storePassword = "despertador"
+            keyAlias = "despertador"
+            keyPassword = "despertador"
+        }
     }
 
     buildTypes {
-        release {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("compartida")
+        }
+        getByName("release") {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("compartida")
         }
     }
 
