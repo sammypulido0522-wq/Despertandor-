@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     )
 
     private lateinit var nextTime: TextView
+    private lateinit var nextAmPm: TextView
     private lateinit var nextWhen: TextView
     private lateinit var listBox: LinearLayout
     private lateinit var checksBox: LinearLayout
@@ -85,13 +86,15 @@ class MainActivity : Activity() {
             elevation = dp(4).toFloat()
             setPadding(dp(20), dp(20), dp(20), dp(22))
         }
-        header.addView(label("⏰ Despertador", 26f, Colors.WHITE, true))
-        header.addView(label("Para los de sueño pesado", 14f, Colors.WHITE), lp(top = dp(2)))
-        header.addView(label("PRÓXIMA ALARMA", 12f, Colors.WHITE, true), lp(top = dp(18)))
-        nextTime = label("", 40f, Colors.WHITE, true)
-        header.addView(nextTime)
-        nextWhen = label("", 15f, Colors.WHITE)
-        header.addView(nextWhen)
+        header.addView(label("⏰ Despertador", 24f, Colors.WHITE, true).apply { gravity = Gravity.CENTER })
+        header.addView(label("Para los de sueño pesado", 14f, Colors.MUTED).apply { gravity = Gravity.CENTER }, lp(top = dp(2)))
+        header.addView(label("PRÓXIMA ALARMA", 12f, Colors.ACCENT, true).apply { gravity = Gravity.CENTER }, lp(top = dp(18)))
+        nextTime = digital("--:--", 58f)
+        header.addView(nextTime, lp(top = dp(8)))
+        nextAmPm = label("", 18f, Colors.ACCENT, true).apply { gravity = Gravity.CENTER }
+        header.addView(nextAmPm, lp(top = dp(4)))
+        nextWhen = label("", 15f, Colors.WHITE).apply { gravity = Gravity.CENTER }
+        header.addView(nextWhen, lp(top = dp(2)))
         col.addView(header, lp(top = dp(4)))
 
         // Botones principales
@@ -112,6 +115,19 @@ class MainActivity : Activity() {
         col.addView(section("Configuración"), lp(top = dp(24)))
         checksBox = card()
         col.addView(checksBox, lp(top = dp(10)))
+
+        val lock = card()
+        lock.addView(label("🔒 Que no puedan apagar el celular", 16f, Colors.WHITE, true))
+        lock.addView(
+            label(
+                "Opcional. Con esto, para apagar el celular desde la pantalla bloqueada hay que poner tu contraseña. " +
+                    "Y si alguien lo reinicia, la alarma vuelve a sonar sola al prender.",
+                13f, Colors.MUTED
+            ),
+            lp(top = dp(4))
+        )
+        lock.addView(pill("Cómo activarlo") { showPowerLockHelp() }, lp(w = LinearLayout.LayoutParams.WRAP_CONTENT, top = dp(10)))
+        col.addView(lock, lp(top = dp(12)))
 
         // Cómo funciona (se abre y se cierra)
         val how = card()
@@ -149,10 +165,14 @@ class MainActivity : Activity() {
         // Próxima alarma
         val next = alarms.filter { it.enabled }.mapNotNull { Scheduler.nextTrigger(it) }.minOrNull()
         if (next == null) {
-            nextTime.text = "Sin alarmas"
-            nextWhen.text = "Toca «+ Nueva alarma» para crear una"
+            nextTime.text = "--:--"
+            nextAmPm.text = ""
+            nextWhen.text = "Sin alarmas activas. Toca «+ Nueva alarma»."
         } else {
-            nextTime.text = Fmt.time(this, next)
+            val z = Instant.ofEpochMilli(next).atZone(ZoneId.systemDefault())
+            val (t, ampm) = Fmt.parts(z.hour, z.minute)
+            nextTime.text = t
+            nextAmPm.text = ampm
             nextWhen.text = Fmt.dayAndTime(this, next).substringBefore(" ") + " · " + Fmt.inHowLong(next)
         }
 
@@ -202,7 +222,10 @@ class MainActivity : Activity() {
         // Hora grande + a. m./p. m. + interruptor
         val top = row()
         val timeBox = row()
-        timeBox.addView(label(time, 38f, if (on) Colors.TEXT else Colors.MUTED, true))
+        timeBox.addView(
+            digital(time, 34f, if (on) Colors.WHITE else Colors.MUTED, if (on) Colors.ACCENT else 0x00000000)
+                .apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+        )
         timeBox.addView(
             label(ampm, 16f, if (on) Colors.ACCENT else Colors.MUTED, true),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(6) }
@@ -354,6 +377,30 @@ class MainActivity : Activity() {
                 open(samsung)
             }
             .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun showPowerLockHelp() {
+        val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        val steps = if (samsung) {
+            "En tu Samsung:\n\n" +
+                "1. Abre Ajustes > Pantalla de bloqueo y AOD.\n" +
+                "2. Toca «Ajustes de bloqueo seguro» y pon tu contraseña.\n" +
+                "3. Activa «Bloquear red y seguridad».\n\n" +
+                "Desde ahí, para apagar el celular con la pantalla bloqueada te pedirá tu contraseña.\n\n" +
+                "Ojo: ninguna app puede impedir del todo que se apague (por ejemplo, si se acaba la batería o se fuerza el reinicio). " +
+                "Si se reinicia, la alarma vuelve a sonar sola. Y las llamadas de emergencia siempre funcionan."
+        } else {
+            "Busca en Ajustes una opción como «Requerir desbloqueo para apagar» o «Bloquear red y seguridad» y actívala. " +
+                "El nombre cambia según la marca del celular."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Que no puedan apagar el celular")
+            .setMessage(steps)
+            .setPositiveButton("Abrir Ajustes") { _, _ ->
+                open(Intent(Settings.ACTION_SECURITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+            }
+            .setNegativeButton("Cerrar", null)
             .show()
     }
 

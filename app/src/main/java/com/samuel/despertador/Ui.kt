@@ -16,18 +16,19 @@ import android.widget.TextView
 
 /** Colores y piezas de interfaz reutilizables (la app no usa librerías externas). */
 object Colors {
-    val BG = 0xFFFFF6EE.toInt()        // crema claro
-    val CARD = 0xFFFFFFFF.toInt()      // blanco
-    val LINE = 0xFFF0E4D8.toInt()      // bordes suaves
-    val CHIP = 0xFFF4ECE4.toInt()      // fondo de días apagados
-    val TEXT = 0xFF1F1A17.toInt()
-    val MUTED = 0xFF7A6F68.toInt()
-    val ACCENT = 0xFFFF5A1F.toInt()    // naranja
-    val ACCENT2 = 0xFFFFB020.toInt()   // amarillo
+    val BG = 0xFF050505.toInt()        // negro
+    val BG2 = 0xFF2A0006.toInt()       // rojo muy oscuro (para el degradado)
+    val CARD = 0xFF121214.toInt()      // negro brillante de las tarjetas
+    val LINE = 0xFF3A0A0E.toInt()      // borde rojo oscuro
+    val CHIP = 0xFF1F1F23.toInt()      // fondo de días apagados
+    val TEXT = 0xFFFFFFFF.toInt()      // blanco brillante
+    val MUTED = 0xFFA8A3A6.toInt()
+    val ACCENT = 0xFFFF1E2D.toInt()    // rojo LED
+    val ACCENT2 = 0xFF8B0012.toInt()   // rojo oscuro
     val WHITE = 0xFFFFFFFF.toInt()
-    val OK = 0xFF1E9E5A.toInt()
-    val WARN = 0xFFC27803.toInt()
-    val DANGER = 0xFFD93025.toInt()
+    val OK = 0xFF2EE87A.toInt()
+    val WARN = 0xFFFFC233.toInt()
+    val DANGER = 0xFFFF4D4D.toInt()
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -40,8 +41,26 @@ fun Context.rounded(color: Int, radiusDp: Int = 20, strokeColor: Int? = null): G
     }
 
 fun Context.gradient(radiusDp: Int = 24): GradientDrawable =
-    GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Colors.ACCENT, Colors.ACCENT2)).apply {
+    GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Colors.BG2, Colors.CARD, Colors.BG2)).apply {
         cornerRadius = dp(radiusDp).toFloat()
+        setStroke(dp(2), Colors.ACCENT)
+    }
+
+/** Números grandes tipo reloj digital, blancos y con brillo de luz LED. */
+fun Context.digital(text: String, sizeSp: Float, color: Int = Colors.WHITE, glow: Int = Colors.ACCENT): TextView =
+    TextView(this).apply {
+        this.text = text
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        setTextColor(color)
+        typeface = try {
+            resources.getFont(R.font.reloj_digital)
+        } catch (e: Exception) {
+            Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        setShadowLayer(dp(14).toFloat(), 0f, 0f, glow)
+        setLayerType(View.LAYER_TYPE_SOFTWARE, null)   // necesario para que el brillo se vea
     }
 
 fun Context.label(text: String, sizeSp: Float = 16f, color: Int = Colors.TEXT, bold: Boolean = false): TextView =
@@ -90,8 +109,8 @@ fun Context.dayChip(letter: String, on: Boolean): TextView = label(letter, 12f, 
 /** Interruptor con los colores de la app. */
 fun Context.colorSwitch(): Switch = Switch(this).apply {
     val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-    thumbTintList = ColorStateList(states, intArrayOf(Colors.ACCENT, 0xFFFFFFFF.toInt()))
-    trackTintList = ColorStateList(states, intArrayOf(0x66FF5A1F, 0xFFCFC4BA.toInt()))
+    thumbTintList = ColorStateList(states, intArrayOf(Colors.ACCENT, 0xFF9A9A9A.toInt()))
+    trackTintList = ColorStateList(states, intArrayOf(0x88FF1E2D.toInt(), 0xFF3A3A3F.toInt()))
 }
 
 fun lp(w: Int = LinearLayout.LayoutParams.MATCH_PARENT, h: Int = LinearLayout.LayoutParams.WRAP_CONTENT, top: Int = 0): LinearLayout.LayoutParams =

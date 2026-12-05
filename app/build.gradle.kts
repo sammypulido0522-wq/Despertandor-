@@ -11,8 +11,8 @@ android {
         applicationId = "com.samuel.despertador"
         minSdk = 26          // Android 8.0 o más nuevo
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "3.0"
     }
 
     // Llave de firma fija: así cada versión nueva se instala encima de la anterior sin desinstalar.

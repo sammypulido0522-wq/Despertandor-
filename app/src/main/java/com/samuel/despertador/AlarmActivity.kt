@@ -2,7 +2,7 @@ package com.samuel.despertador
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.graphics.drawable.GradientDrawable
+import android.animation.ValueAnimator
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -31,7 +31,8 @@ import kotlin.random.Random
 class AlarmActivity : Activity() {
 
     companion object {
-        const val EMERGENCY_HOLD_MS = 5_000L
+        const val EMERGENCY_HOLD_MS = 20_000L   // 20 segundos presionando
+        const val EMERGENCY_ROUNDS = 2          // hay que hacerlo 2 veces
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -42,6 +43,9 @@ class AlarmActivity : Activity() {
     private var toSolve = 2
 
     private lateinit var clock: TextView
+    private lateinit var ampmText: TextView
+    private var emergencyRound = 1
+    private var pulse: ValueAnimator? = null
     private lateinit var stageText: TextView
     private lateinit var problem: TextView
     private lateinit var input: EditText
@@ -56,7 +60,10 @@ class AlarmActivity : Activity() {
                 finish()      // la alarma ya se apagó, se pospuso o se silenció sola
                 return
             }
-            clock.text = Fmt.time(this@AlarmActivity, System.currentTimeMillis())
+            val now = java.time.LocalTime.now()
+            val (t, ampm) = Fmt.parts(now.hour, now.minute)
+            clock.text = t
+            ampmText.text = ampm
             stageText.text = "Etapa ${state.stage} de 3" + when (state.stage) {
                 1 -> " · subirá de volumen en unos minutos"
                 2 -> " · luego sonará más fuerte y vibrará"
@@ -80,6 +87,8 @@ class AlarmActivity : Activity() {
             )
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Pantalla al brillo máximo: la luz fuerte ayuda a que el cerebro despierte.
+        window.attributes = window.attributes.apply { screenBrightness = 1f }
         if (Build.VERSION.SDK_INT >= 33) {
             // El botón "atrás" no apaga la alarma.
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { }
@@ -100,20 +109,20 @@ class AlarmActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         val scroll = ScrollView(this).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Colors.ACCENT, Colors.ACCENT2)
-            )
+            setBackgroundColor(Colors.BG)
             isFillViewport = true
             addView(col)
             padForSystemBars(dp(24))
         }
 
-        clock = label("", 60f, Colors.WHITE, true).apply { gravity = Gravity.CENTER }
+        clock = digital("", 76f)
+        ampmText = label("", 22f, Colors.ACCENT, true).apply { gravity = Gravity.CENTER }
         val name = label(alarm?.label?.takeIf { it.isNotBlank() } ?: "¡Hora de levantarse!", 24f, Colors.WHITE, true)
             .apply { gravity = Gravity.CENTER }
         stageText = label("", 15f, Colors.WHITE).apply { gravity = Gravity.CENTER }
-        col.addView(clock, lp(top = dp(24)))
-        col.addView(name, lp(top = dp(4)))
+        col.addView(clock, lp(top = dp(40)))
+        col.addView(ampmText, lp(top = dp(6)))
+        col.addView(name, lp(top = dp(18)))
         col.addView(stageText, lp(top = dp(8)))
 
         val box = card()
@@ -151,12 +160,26 @@ class AlarmActivity : Activity() {
         snoozeBtn = pill("Posponer 5 min", filled = false, color = Colors.WHITE) { snooze() }
         col.addView(snoozeBtn, lp(top = dp(20)))
 
-        emergencyBtn = pill("Apagado de emergencia: mantén presionado 5 s", filled = false, color = Colors.WHITE) { }
+        emergencyBtn = pill(emergencyText(), filled = false, color = Colors.MUTED) { }
         emergencyBtn.setOnTouchListener(EmergencyHold())
         col.addView(emergencyBtn, lp(top = dp(12)))
 
         setContentView(scroll)
+        startPulse(scroll)
     }
+
+    /** Fondo que "respira" entre negro y rojo, como una luz LED (despacio, sin destellos rápidos). */
+    private fun startPulse(target: View) {
+        pulse = ValueAnimator.ofArgb(Colors.BG, 0xFF8A0014.toInt(), Colors.BG).apply {
+            duration = 2_400L
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { target.setBackgroundColor(it.animatedValue as Int) }
+            start()
+        }
+    }
+
+    private fun emergencyText(): String =
+        "Apagado de emergencia ($emergencyRound de $EMERGENCY_ROUNDS): mantén presionado 20 s"
 
     private fun newProblem() {
         when (difficulty) {
@@ -229,7 +252,7 @@ class AlarmActivity : Activity() {
                     confirmEmergency()
                 } else {
                     val left = ((EMERGENCY_HOLD_MS - held) / 1000L) + 1
-                    emergencyBtn.text = "Sigue presionando… $left"
+                    emergencyBtn.text = "Sigue presionando… $left s"
                     handler.postDelayed(this, 100L)
                 }
             }
@@ -248,16 +271,31 @@ class AlarmActivity : Activity() {
 
         private fun reset() {
             handler.removeCallbacks(counter)
-            emergencyBtn.text = "Apagado de emergencia: mantén presionado 5 s"
+            emergencyBtn.text = emergencyText()
         }
     }
 
     private fun confirmEmergency() {
+        val last = emergencyRound >= EMERGENCY_ROUNDS
         AlertDialog.Builder(this)
-            .setTitle("¿Apagar sin resolver el reto?")
-            .setMessage("Úsalo solo si de verdad lo necesitas.")
-            .setPositiveButton("Sí, apagar") { _, _ -> dismissAlarm() }
-            .setNegativeButton("No", null)
+            .setTitle(if (last) "¿De verdad quieres apagarla?" else "¿En verdad quieres apagar la alarma?")
+            .setMessage(
+                if (last) "Esta es la última confirmación. Úsalo solo si de verdad lo necesitas."
+                else "Para apagarla sin el reto tienes que repetirlo una vez más: otros 20 segundos."
+            )
+            .setPositiveButton(if (last) "Sí, apagar" else "Sí, seguir") { _, _ ->
+                if (last) {
+                    dismissAlarm()
+                } else {
+                    emergencyRound++
+                    emergencyBtn.text = emergencyText()
+                }
+            }
+            .setNegativeButton("No") { _, _ ->
+                emergencyRound = 1
+                emergencyBtn.text = emergencyText()
+            }
+            .setCancelable(false)
             .show()
     }
 
@@ -273,6 +311,7 @@ class AlarmActivity : Activity() {
     }
 
     override fun onDestroy() {
+        pulse?.cancel()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

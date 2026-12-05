@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -120,6 +122,23 @@ class AlarmService : Service() {
     private var rampMs = 1L
     private var rampStart = 0L
     private var ticks = 0
+    private var torchId: String? = null
+    private var torchOn = false
+
+    /** Linterna que parpadea despacio (1 vez por segundo) como luz LED, desde la etapa 2. */
+    private val torchTick = object : Runnable {
+        override fun run() {
+            val id = torchId ?: return
+            torchOn = !torchOn
+            try {
+                getSystemService(CameraManager::class.java).setTorchMode(id, torchOn)
+            } catch (e: Exception) {
+                torchId = null      // la cámara está ocupada o no hay linterna: se deja de intentar
+                return
+            }
+            handler.postDelayed(this, 500L)
+        }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -226,6 +245,7 @@ class AlarmService : Service() {
             handler.post(tick)
         }
         if (cfg.vibrate) startVibration()
+        if (stage >= 2) startTorch()
         playingAlarmId = id
         playingStage = stage
     }
@@ -296,7 +316,34 @@ class AlarmService : Service() {
         }
     }
 
+    private fun startTorch() {
+        if (torchId != null) return
+        try {
+            val cm = getSystemService(CameraManager::class.java)
+            torchId = cm.cameraIdList.firstOrNull {
+                cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+            if (torchId != null) handler.post(torchTick)
+        } catch (e: Exception) {
+            torchId = null
+        }
+    }
+
+    private fun stopTorch() {
+        handler.removeCallbacks(torchTick)
+        val id = torchId
+        torchId = null
+        torchOn = false
+        if (id != null) {
+            try {
+                getSystemService(CameraManager::class.java).setTorchMode(id, false)
+            } catch (e: Exception) {
+            }
+        }
+    }
+
     private fun stopSound() {
+        stopTorch()
         handler.removeCallbacks(tick)
         player?.let {
             try {
