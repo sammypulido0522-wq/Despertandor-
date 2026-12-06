@@ -16,6 +16,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -26,6 +27,11 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.random.Random
 import android.util.Log
 import kotlin.math.ceil
 import kotlin.math.max
@@ -61,6 +67,24 @@ class AlarmService : Service() {
         const val ACTION_DISMISS = "com.samuel.despertador.DISMISS"
         const val ACTION_SNOOZE = "com.samuel.despertador.SNOOZE"
         const val ACTION_TIMEOUT = "com.samuel.despertador.TIMEOUT"
+        const val ACTION_CHECK = "com.samuel.despertador.CHECK"
+        const val ACTION_CHECK_OK = "com.samuel.despertador.CHECK_OK"
+
+        /** Si nadie confirma la comprobación, se silencia sola después de este tiempo. */
+        const val CHECK_MAX_MS = 10 * 60_000L
+
+        fun startCheck(ctx: Context, alarmId: Int, n: Int) {
+            val i = Intent(ctx, AlarmService::class.java)
+                .setAction(ACTION_CHECK)
+                .putExtra(Scheduler.EXTRA_ID, alarmId)
+                .putExtra(Scheduler.EXTRA_STAGE, n)
+            try {
+                ctx.startForegroundService(i)
+            } catch (e: Exception) {
+                Log.e(TAG, "No se pudo iniciar la comprobación", e)
+                Session.info(ctx, "⏰ ¿Sigues despierto?", "Abre la app Despertador.")
+            }
+        }
 
         const val CHANNEL_RING = "alarma_sonando"
         const val CHANNEL_INFO = "alarma_avisos"
@@ -124,6 +148,26 @@ class AlarmService : Service() {
     private var ticks = 0
     private var torchId: String? = null
     private var torchOn = false
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    @Volatile private var speaking = false
+    private var checking = false
+
+    /** Cada 25 segundos dice en voz alta la fecha y la hora. */
+    private val announce = object : Runnable {
+        override fun run() {
+            if (!checking) return
+            speak(announcement())
+            handler.postDelayed(this, 25_000L)
+        }
+    }
+
+    /** Si nadie confirma en 10 minutos, la comprobación se silencia sola. */
+    private val checkTimeout = Runnable {
+        if (checking) {
+            finishCheck(ok = false)
+        }
+    }
 
     /** Linterna que parpadea despacio (1 vez por segundo) como luz LED, desde la etapa 2. */
     private val torchTick = object : Runnable {
@@ -144,7 +188,7 @@ class AlarmService : Service() {
         override fun run() {
             val p = player ?: return
             val f = ((SystemClock.elapsedRealtime() - rampStart).toFloat() / rampMs).coerceIn(0f, 1f)
-            val v = rampFrom + (1f - rampFrom) * f
+            val v = (rampFrom + (1f - rampFrom) * f) * (if (speaking) 0.15f else 1f)
             try {
                 p.setVolume(v, v)
             } catch (e: Exception) {
@@ -165,6 +209,148 @@ class AlarmService : Service() {
         ensureChannels(this)
     }
 
+    // ---------- Comprobación de que sigues despierto ----------
+
+    private fun startCheck(id: Int, n: Int) {
+        val prev = Store.check(this)
+        val alarm = Store.get(this, id)
+        val st = if (prev != null && prev.optInt("alarmId") == id && prev.optInt("n") == n) prev else JSONObject().apply {
+            put("alarmId", id)
+            put("n", n)
+            put("hold", Random.nextInt(5, 11))       // segundos que hay que mantener el botón (5 a 10)
+            put("label", alarm?.label ?: "")
+            put("originalVolume", audio.getStreamVolume(AudioManager.STREAM_ALARM))
+            put("startedAt", System.currentTimeMillis())
+        }
+        Store.saveCheck(this, st)
+        goForeground(checkNotification(n))
+        acquireWakeLock()
+        if (checking) return
+        checking = true
+        // Volumen máximo de una vez, con vibración y linterna.
+        stopSound()
+        val maxIndex = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        targetIndex = maxIndex
+        setAlarmVolume(maxIndex)
+        player = createPlayer(R.raw.tono_fuerte)
+        rampFrom = 1f
+        rampMs = 1L
+        rampStart = SystemClock.elapsedRealtime()
+        ticks = 0
+        player?.let {
+            it.setVolume(1f, 1f)
+            it.start()
+            handler.post(tick)
+        }
+        startVibration()
+        startTorch()
+        startTts()
+        handler.postDelayed(announce, 1_500L)
+        handler.postDelayed(checkTimeout, CHECK_MAX_MS)
+    }
+
+    private fun finishCheck(ok: Boolean) {
+        val st = Store.check(this)
+        checking = false
+        handler.removeCallbacks(announce)
+        handler.removeCallbacks(checkTimeout)
+        stopSound()
+        try {
+            tts?.stop()
+        } catch (e: Exception) {
+        }
+        if (st != null) {
+            val orig = st.optInt("originalVolume", -1)
+            if (orig >= 0) setAlarmVolume(orig)
+            Store.clearCheck(this)
+            val n = st.optInt("n", 1)
+            if (ok) {
+                Session.info(
+                    this, "✅ Confirmado: estás despierto",
+                    if (n == 1) "En 5 minutos te vuelvo a comprobar. ¡No vuelvas a la cama!" else "¡Listo! Que tengas un buen día."
+                )
+            } else {
+                Session.info(this, "No confirmaste que estabas despierto", "La comprobación sonó 10 minutos y se silenció sola.")
+            }
+        }
+        getSystemService(NotificationManager::class.java).cancel(NOTIF_RING)
+        stopEverything()
+    }
+
+    private fun startTts() {
+        if (tts != null) return
+        tts = TextToSpeech(this) { status ->
+            val t = tts ?: return@TextToSpeech
+            if (status == TextToSpeech.SUCCESS) {
+                val r = t.setLanguage(Locale("es", "CO"))
+                if (r < 0) t.setLanguage(Locale("es"))
+                t.setAudioAttributes(alarmAttributes())
+                t.setSpeechRate(0.95f)
+                t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) { speaking = true }
+                    override fun onDone(utteranceId: String?) { speaking = false }
+                    override fun onError(utteranceId: String?) { speaking = false }
+                })
+                ttsReady = true
+            }
+        }
+    }
+
+    private fun speak(text: String) {
+        val t = tts ?: return
+        if (!ttsReady) return
+        try {
+            t.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
+            }, "anuncio")
+        } catch (e: Exception) {
+        }
+    }
+
+    /** "¡Despierta! Hoy es sábado 5 de diciembre. Son las 6 y 15 de la mañana." */
+    private fun announcement(): String {
+        val now = java.time.LocalDateTime.now()
+        val es = Locale("es", "CO")
+        val day = now.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, es)
+        val month = now.month.getDisplayName(java.time.format.TextStyle.FULL, es)
+        val h12 = if (now.hour % 12 == 0) 12 else now.hour % 12
+        val art = if (h12 == 1) "Es la 1" else "Son las $h12"
+        val min = when (now.minute) {
+            0 -> " en punto"
+            15 -> " y cuarto"
+            30 -> " y media"
+            else -> " y ${now.minute}"
+        }
+        val part = when (now.hour) {
+            in 0..11 -> "de la mañana"
+            in 12..18 -> "de la tarde"
+            else -> "de la noche"
+        }
+        val st = Store.check(this)
+        val label = st?.optString("label", "").orEmpty()
+        val hold = st?.optInt("hold", 7) ?: 7
+        return "¡Despierta! Hoy es $day ${now.dayOfMonth} de $month. $art$min $part. " +
+            (if (label.isNotBlank()) "Tienes: $label. " else "") +
+            "Busca el botón escondido en la pantalla y mantenlo presionado $hold segundos."
+    }
+
+    private fun checkNotification(n: Int): Notification {
+        val open = Intent(this, CheckActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+        val pi = PendingIntent.getActivity(this, 201, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL_RING)
+            .setSmallIcon(R.drawable.ic_stat_alarm)
+            .setContentTitle("⏰ ¿Sigues despierto? (comprobación $n de 2)")
+            .setContentText("Toca para abrir y confirmar")
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(pi)
+            .setFullScreenIntent(pi, true)
+            .build()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -173,6 +359,14 @@ class AlarmService : Service() {
             return START_NOT_STICKY
         }
         when (intent.action) {
+            ACTION_CHECK -> {
+                if (Store.ringing(this) != null) {
+                    if (player == null) stopEverything()
+                } else {
+                    startCheck(intent.getIntExtra(Scheduler.EXTRA_ID, -1), intent.getIntExtra(Scheduler.EXTRA_STAGE, 1))
+                }
+            }
+            ACTION_CHECK_OK -> finishCheck(ok = true)
             ACTION_START -> {
                 val id = intent.getIntExtra(Scheduler.EXTRA_ID, -1)
                 val stage = intent.getIntExtra(Scheduler.EXTRA_STAGE, 1)
@@ -203,6 +397,13 @@ class AlarmService : Service() {
     }
 
     private fun startRinging(id: Int, requestedStage: Int) {
+        if (checking) {
+            // Empezó una alarma nueva mientras sonaba una comprobación: la alarma manda.
+            checking = false
+            handler.removeCallbacks(announce)
+            handler.removeCallbacks(checkTimeout)
+            Store.clearCheck(this)
+        }
         val alarm = Store.get(this, id)
         val prev = Store.ringing(this)
         val base = if (prev != null && prev.alarmId == id) prev else Ringing(id, 0, -1, 0, 0L, System.currentTimeMillis())
@@ -423,6 +624,12 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
+        checking = false
+        try {
+            tts?.shutdown()
+        } catch (e: Exception) {
+        }
+        tts = null
         stopSound()
         handler.removeCallbacksAndMessages(null)
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -450,14 +657,18 @@ object Session {
         Scheduler.cancelSession(ctx, state.alarmId)
         val alarm = Store.get(ctx, state.alarmId)
         Store.clearRinging(ctx)
+        val willCheck = !missed && alarm != null && alarm.wakeCheck
+        if (willCheck && alarm != null) Scheduler.scheduleChecks(ctx, alarm.id, alarm.isTest)
         if (alarm?.isTest == true) {
-            Scheduler.cancelAll(ctx, alarm.id)
+            Scheduler.cancelAlarmOnly(ctx, alarm.id)   // deja vivas las comprobaciones
             Store.delete(ctx, alarm.id)
         }
         nm.cancel(AlarmService.NOTIF_RING)
         when {
             missed -> info(ctx, "Alarma sin apagar", "Sonó en las 3 etapas y se silenció sola para no sonar todo el día.")
+            alarm?.isTest == true && willCheck -> info(ctx, "Prueba: alarma apagada ✅", "En 1 minuto suena la comprobación de que sigues despierto.")
             alarm?.isTest == true -> info(ctx, "Prueba terminada ✅", "La alarma sonó y se apagó bien. Ya puedes confiar en ella.")
+            willCheck -> info(ctx, "Alarma apagada ✅", "No vuelvas a la cama: en 5 y en 10 minutos te comprobaré que sigues despierto.")
         }
     }
 

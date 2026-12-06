@@ -18,6 +18,13 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
+        if (kind == Scheduler.KIND_CHECK) {
+            // Comprobación de que sigues despierto. Si en este momento suena otra alarma, se salta.
+            if (Store.ringing(ctx) != null) return
+            AlarmService.startCheck(ctx, id, intent.getIntExtra(Scheduler.EXTRA_STAGE, 1))
+            return
+        }
+
         val alarm = Store.get(ctx, id) ?: return
         val now = System.currentTimeMillis()
         val current = Store.ringing(ctx)

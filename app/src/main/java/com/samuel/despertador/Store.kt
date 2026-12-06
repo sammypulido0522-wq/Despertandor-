@@ -24,7 +24,8 @@ data class Alarm(
     val stepMinutes: Int = 10,   // minutos entre la etapa 1, la 2 y la 3
     val capMinutes: Int = 15,    // cuánto suena la etapa 3 antes de silenciarse sola
     val oneShotAt: Long = 0L,    // hora exacta (solo para la alarma de prueba)
-    val isTest: Boolean = false
+    val isTest: Boolean = false,
+    val wakeCheck: Boolean = true  // a los 5 y 10 min de apagarla, comprueba que sigas despierto
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -39,6 +40,7 @@ data class Alarm(
         put("capMinutes", capMinutes)
         put("oneShotAt", oneShotAt)
         put("isTest", isTest)
+        put("wakeCheck", wakeCheck)
     }
 
     companion object {
@@ -59,7 +61,8 @@ data class Alarm(
                 stepMinutes = o.optInt("stepMinutes", 10),
                 capMinutes = o.optInt("capMinutes", 15),
                 oneShotAt = o.optLong("oneShotAt", 0L),
-                isTest = o.optBoolean("isTest", false)
+                isTest = o.optBoolean("isTest", false),
+                wakeCheck = o.optBoolean("wakeCheck", true)
             )
         }
     }
@@ -154,6 +157,21 @@ object Store {
 
     fun clearRinging(ctx: Context) {
         prefs(ctx).edit().remove("ringing").commit()
+    }
+
+    /** Comprobación de despertar en curso (o null). */
+    fun check(ctx: Context): JSONObject? = try {
+        prefs(ctx).getString("wcheck", null)?.let { JSONObject(it) }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun saveCheck(ctx: Context, o: JSONObject) {
+        prefs(ctx).edit().putString("wcheck", o.toString()).commit()
+    }
+
+    fun clearCheck(ctx: Context) {
+        prefs(ctx).edit().remove("wcheck").commit()
     }
 
     fun flag(ctx: Context, key: String): Boolean = prefs(ctx).getBoolean(key, false)

@@ -26,6 +26,13 @@
          Si algún día se publica en Play Store, hay que justificarlo o quitarlo. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Para decir la fecha y la hora en voz alta -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -55,6 +62,17 @@
             android:taskAffinity=""
             android:turnScreenOn="true"
             android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <!-- Comprobación de que sigues despierto (5 y 10 minutos después de apagar la alarma) -->
+        <activity
+            android:name=".CheckActivity"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true" />
 
         <service
             android:name=".AlarmService"

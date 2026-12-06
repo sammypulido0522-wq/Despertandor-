@@ -16,6 +16,7 @@ import java.time.ZoneId
  *   1, 2, 3 = etapas de la alarma
  *   4       = silenciar sola si nadie la apaga
  *   5       = continuar (después de posponer o de un reinicio mientras sonaba)
+ *   6, 7    = comprobaciones de que sigues despierto (5 y 10 min después de apagarla)
  */
 object Scheduler {
     private const val TAG = "Despertador"
@@ -27,9 +28,12 @@ object Scheduler {
     const val KIND_STAGE = "stage"
     const val KIND_TIMEOUT = "timeout"
     const val KIND_CONTINUE = "continue"
+    const val KIND_CHECK = "check"
 
     const val SLOT_TIMEOUT = 4
     const val SLOT_CONTINUE = 5
+    const val SLOT_CHECK1 = 6
+    const val SLOT_CHECK2 = 7
 
     private fun am(ctx: Context): AlarmManager = ctx.getSystemService(AlarmManager::class.java)
 
@@ -74,12 +78,29 @@ object Scheduler {
 
     /** Cancela todo lo de una alarma (por ejemplo, cuando el usuario la borra o la desactiva). */
     fun cancelAll(ctx: Context, alarmId: Int) {
-        for (slot in 1..SLOT_CONTINUE) cancelSlot(ctx, alarmId, slot)
+        for (slot in 1..SLOT_CHECK2) cancelSlot(ctx, alarmId, slot)
     }
 
     /** Cancela la escalada en curso (etapas 2 y 3, silenciar y continuar), sin tocar la próxima vez que suene. */
     fun cancelSession(ctx: Context, alarmId: Int) {
         for (slot in 2..SLOT_CONTINUE) cancelSlot(ctx, alarmId, slot)
+    }
+
+    /** Programa las 2 comprobaciones de despertar (5 y 10 min; en la prueba, 1 y 2 min). */
+    fun scheduleChecks(ctx: Context, alarmId: Int, test: Boolean, now: Long = System.currentTimeMillis()) {
+        val step = if (test) 60_000L else 5 * 60_000L
+        scheduleAt(ctx, alarmId, SLOT_CHECK1, KIND_CHECK, 1, now + step)
+        scheduleAt(ctx, alarmId, SLOT_CHECK2, KIND_CHECK, 2, now + 2 * step)
+    }
+
+    /** Cancela la alarma y su escalada, pero no las comprobaciones de despertar. */
+    fun cancelAlarmOnly(ctx: Context, alarmId: Int) {
+        for (slot in 1..SLOT_CONTINUE) cancelSlot(ctx, alarmId, slot)
+    }
+
+    fun cancelChecks(ctx: Context, alarmId: Int) {
+        cancelSlot(ctx, alarmId, SLOT_CHECK1)
+        cancelSlot(ctx, alarmId, SLOT_CHECK2)
     }
 
     /** Próxima hora en la que debe sonar la alarma, o null si ya no va a sonar. */

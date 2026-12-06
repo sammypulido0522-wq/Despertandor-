@@ -16,6 +16,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -257,6 +258,7 @@ class MainActivity : Activity() {
             if (a.label.isNotBlank() && !a.isTest) append("${a.label} · ")
             append(Fmt.difficultyName(a.difficulty))
             if (a.difficulty > 0) append(" · ${a.problems} operación" + if (a.problems > 1) "es" else "")
+            if (a.wakeCheck) append(" · comprueba que despiertes")
         }
         c.addView(label(info, 14f, Colors.MUTED), lp(top = dp(8)))
         if (on) {
@@ -518,6 +520,15 @@ class MainActivity : Activity() {
         levelGroup.setOnCheckedChangeListener { _, _ -> updateCountVisibility() }
         updateCountVisibility()
 
+        // Comprobación de que sigues despierto
+        box.addView(label("Después de apagarla", 15f, Colors.TEXT, true), lp(top = dp(16)))
+        val wakeBox = CheckBox(this).apply {
+            text = "Comprobar que sigo despierto a los 5 y 10 minutos (suena fuerte, dice la hora y hay que encontrar un botón escondido)"
+            setTextColor(Colors.TEXT)
+            isChecked = existing?.wakeCheck ?: true
+        }
+        box.addView(wakeBox)
+
         AlertDialog.Builder(this)
             .setTitle("Alarma de las ${Fmt.hm(this, h, m)}")
             .setView(ScrollView(this).apply { addView(box) })
@@ -528,7 +539,7 @@ class MainActivity : Activity() {
                 val base = existing ?: Alarm(id = Store.nextId(this), hour = h, minute = m)
                 val a = base.copy(
                     hour = h, minute = m, days = days, label = name.text.toString().trim(),
-                    difficulty = difficulty, problems = problems,
+                    difficulty = difficulty, problems = problems, wakeCheck = wakeBox.isChecked,
                     enabled = true, oneShotAt = 0L, isTest = false
                 )
                 Store.upsert(this, a)
@@ -563,7 +574,9 @@ class MainActivity : Activity() {
                     "• Minuto 1: etapa 1 (suave)\n" +
                     "• Minuto 2: etapa 2 (más fuerte)\n" +
                     "• Minuto 3: etapa 3 (máximo y vibración)\n\n" +
-                    "Para apagarla resuelve 2 sumas fáciles. Si no la apagas, se silencia sola a los 5 minutos."
+                    "Para apagarla resuelve 2 sumas fáciles. Si no la apagas, se silencia sola a los 5 minutos.\n\n" +
+                    "Después de apagarla, al minuto 1 y al minuto 2 suena la comprobación: dice la hora en voz alta " +
+                    "y tienes que encontrar el botón escondido y mantenerlo presionado."
             )
             .setPositiveButton("Entendido", null)
             .show()
